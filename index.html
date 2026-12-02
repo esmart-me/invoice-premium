@@ -1600,6 +1600,7 @@ document.addEventListener('DOMContentLoaded',()=>{$('trDevices').addEventListene
 
 window.addEventListener('DOMContentLoaded',()=>{
  let bootMode='invoice';
+ try{if(localStorage.getItem('invApp_cashEnabled')===null)localStorage.setItem('invApp_cashEnabled','0');}catch(e){}
  applyCashInvSetting();
  try{const s=localStorage.getItem('invApp_v15')||localStorage.getItem('invApp_v14')||localStorage.getItem('invApp_v13');
   if(s){const d=JSON.parse(s);
