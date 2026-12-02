@@ -278,6 +278,7 @@ table.do-table { width:100%; border-collapse:collapse; font-size:13px; border:1p
         <div class="app-title">📄 Invoice & Quotation Manager</div>
         <div class="mode-switcher">
             <button class="mode-btn active" id="btnInvoice" onclick="setMode('invoice')">INVOICE</button>
+            <button class="mode-btn" id="btnProforma" style="display:none" onclick="setMode('proforma')">PROFORMA INVOICE</button>
             <button class="mode-btn" id="btnQuotation" onclick="setMode('quotation')">QUOTATION</button>
             <button class="mode-btn" id="btnTrading" onclick="setMode('trading')">TRADING</button>
             <button class="mode-btn" id="btnDo" onclick="setMode('do')">DO</button>
@@ -376,7 +377,7 @@ table.do-table { width:100%; border-collapse:collapse; font-size:13px; border:1p
                 <thead><tr>
                     <th style="width:36px">No</th><th style="width:110px">Product Code</th><th>Product Details</th><th style="width:165px">S/N</th>
                     <th style="width:64px">Qty</th><th style="width:130px" id="edPriceHdr">Unit Price (Incl. VAT)</th>
-                    <th style="width:90px">VAT 5%</th><th style="width:110px">Total</th><th style="width:60px"></th>
+                    <th style="width:90px" id="edVatHdr">VAT 5%</th><th style="width:110px">Total</th><th style="width:60px"></th>
                 </tr></thead>
                 <tbody id="itemsBody"></tbody>
             </table>
@@ -402,11 +403,11 @@ table.do-table { width:100%; border-collapse:collapse; font-size:13px; border:1p
             <button class="btn btn-lock" onclick="toggleHist()">🗂️ History</button>
             <button class="btn btn-orange" onclick="convertTo('quotation')" id="cvToQuot">→ Quotation</button>
             <button class="btn btn-orange" onclick="convertTo('invoice')" id="cvToInv" style="display:none">→ Invoice</button>
-            <button class="btn btn-orange" onclick="convertTo('do')">→ Delivery Note</button>
+            <button class="btn btn-orange" id="cvToDo" onclick="convertTo('do')">→ Delivery Note</button>
         </div>
 
         <div class="section" id="histWrap" style="display:none">
-            <div class="section-header">🗂️ Invoice / Quotation History</div>
+            <div class="section-header" id="histTitle">🗂️ Invoice / Quotation History</div>
             <input class="form-control" id="histSearch" placeholder="Search number / customer / item…" oninput="renderHist()" style="margin-bottom:10px">
             <div id="histBody"></div>
         </div>
@@ -578,7 +579,7 @@ I understand that traded device(s) cannot be returned after completion of the tr
                 <th style="width:50px">كمية<span>Quantity</span></th>
                 <th style="width:82px" id="docThPrice">سعر الوحدة<span>Unit Price (Incl. VAT)</span></th>
                 <th style="width:90px" id="docThTaxable">القيمة الخاضعة للضريبة<span>Taxable Value (Excl. VAT)</span></th>
-                <th style="width:66px">الضريبة<span>VAT 5%</span></th>
+                <th style="width:66px" id="docThVat">الضريبة<span>VAT 5%</span></th>
                 <th style="width:90px" id="docThAmount">المبلغ المستحق<span>Net Payable (Incl. VAT)</span></th>
             </tr></thead>
             <tbody id="docItemsBody"></tbody>
@@ -668,21 +669,24 @@ function usedSet(t,u){try{localStorage.setItem('invApp_used_'+t,JSON.stringify(u
 function issueNum(t,n){n=parseInt(n,10);if(isNaN(n))return;if(n>seqGet(t))localStorage.setItem('invApp_seq_'+t,String(n));const u=usedGet(t);if(!u.includes(n))u.push(n);usedSet(t,u);}
 function nextNum(t){let n=seqGet(t)+1;const u=usedGet(t);while(u.includes(n))n++;return n;}
 
-let WORK={invoice:null,quotation:null,trading:null,do:null};
+let WORK={invoice:null,quotation:null,trading:null,do:null,proforma:null};
+let proformaEditing=null;
 function storedWork(t){try{return JSON.parse(localStorage.getItem('invApp_work_'+t)||'null');}catch(e){return null;}}
 function persistWork(t){try{localStorage.setItem('invApp_work_'+t,JSON.stringify(WORK[t]));}catch(e){}}
 function captureInvQuot(){return {number:$('docNumber').value,date:$('docDate').value,staff:$('staffName').value,poRef:$('poRef').value,
  cust:{name:$('custName').value,trn:$('custTRN').value,phone:$('custPhone').value,address:$('custAddress').value},discount:$('discount').value,
  items:[...$('itemsBody').rows].map(r=>({code:r.querySelector('.code').value,desc:r.querySelector('.desc').value,sn:r.querySelector('.sn').value,qty:r.querySelector('.qty').value,price:r.querySelector('.price').value}))};}
-function saveWorkInvQuot(t){if(!WORK[t])WORK[t]={};const issued=WORK[t].issued;WORK[t]=captureInvQuot();WORK[t].issued=issued;persistWork(t);}
+function saveWorkInvQuot(t){if(!WORK[t])WORK[t]={};const issued=WORK[t].issued;WORK[t]=captureInvQuot();WORK[t].issued=issued;if(t==='proforma')WORK[t].editingId=proformaEditing;persistWork(t);}
 function loadWorkIntoEditor(t){const w=WORK[t];if(!w)return;
  $('docNumber').value=w.number||'';$('docDate').value=w.date||todayISO();$('staffName').value=w.staff||'';$('poRef').value=w.poRef||'';
  const c=w.cust||{};$('custName').value=c.name||'';$('custTRN').value=c.trn||'';$('custPhone').value=c.phone||'';$('custAddress').value=c.address||'';
  $('discount').value=w.discount||0;$('itemsBody').innerHTML='';
  (w.items&&w.items.length?w.items:[{}]).forEach(it=>addRow(it.code||'',it.desc||'',(it.qty===undefined?'':it.qty),(it.price===undefined?'':it.price),it.sn||''));
  calcTotals();buildDocument();}
-function freshWork(t){const n=nextNum(t);issueNum(t,n);return {number:String(n),date:todayISO(),staff:$('staffName').value,poRef:'',cust:{name:'',trn:'',phone:'',address:''},discount:0,items:[],issued:n};}
-function newDocInvQuot(t){if(t!=='invoice'&&t!=='quotation')t=currentMode;
+function freshWork(t){const n=nextNum(t);issueNum(t,n);return {number:t==='proforma'?'PI-'+n:String(n),date:todayISO(),staff:$('staffName').value,poRef:'',cust:{name:'',trn:'',phone:'',address:''},discount:0,items:[],issued:n};}
+function newDocInvQuot(t){if(t!=='invoice'&&t!=='quotation'&&t!=='proforma')t=currentMode;
+ if(t==='proforma'&&!proformaInvoiceEnabled())return;
+ if(t==='proforma'){if(!confirm('Create NEW PROFORMA INVOICE? Unsaved entries cleared.'))return;proformaEditing=null;WORK.proforma=freshWork('proforma');persistWork('proforma');loadWorkIntoEditor('proforma');showStatus('🆕 New '+WORK.proforma.number,'ok');return;}
  if(!confirm('Create NEW '+t.toUpperCase()+'? Unsaved entries cleared.'))return;
  if(histEditing&&histEditing.type===t)histEditing=null;
  viewingHistoricalCash=false;viewingLegacyExcl=false;
@@ -693,14 +697,14 @@ let workSaveTimer=null;
 function scheduleWorkSave(){clearTimeout(workSaveTimer);workSaveTimer=setTimeout(()=>{
  if(currentTab==='trading')saveWorkTrading();
  else if(currentTab==='do')saveWorkDo();
- else if(WORK[currentTab]&&!(currentTab==='invoice'&&viewingHistoricalCash))saveWorkInvQuot(currentTab);},400);}
+ else if(WORK[currentTab]&&!(currentTab==='invoice'&&viewingHistoricalCash)&&(currentTab!=='proforma'||proformaInvoiceEnabled()))saveWorkInvQuot(currentTab);},400);}
 document.addEventListener('input',scheduleWorkSave);
 document.addEventListener('change',scheduleWorkSave);
 
 function histList(){try{return JSON.parse(localStorage.getItem('invApp_history')||'[]');}catch(e){return[];}}
 function histSaveList(l){try{localStorage.setItem('invApp_history',JSON.stringify(l));}catch(e){}}
-function histRec(t){return {id:t+'_'+(($('docNumber').value||'').trim()),type:t,number:$('docNumber').value,date:$('docDate').value,staff:$('staffName').value,poRef:$('poRef').value,invType:invoiceType,
- pricingBasis:(t==='invoice'?(viewingLegacyExcl?'legacy_excl':'vat_inclusive'):'vat_exclusive'),
+function histRec(t){return {id:t+'_'+(($('docNumber').value||'').trim()),type:t,number:$('docNumber').value,date:$('docDate').value,staff:$('staffName').value,poRef:$('poRef').value,invType:t==='proforma'?'proforma':invoiceType,
+ pricingBasis:(t==='proforma'?'vat_inclusive':t==='invoice'?(viewingLegacyExcl?'legacy_excl':'vat_inclusive'):'vat_exclusive'),
  cust:{name:$('custName').value,trn:$('custTRN').value,phone:$('custPhone').value,address:$('custAddress').value},discount:$('discount').value,
  items:[...$('itemsBody').rows].map(r=>({code:r.querySelector('.code').value,desc:r.querySelector('.desc').value,sn:r.querySelector('.sn').value,qty:r.querySelector('.qty').value,price:r.querySelector('.price').value})),net:getTotals().net,savedAt:new Date().toISOString()};}
 function histPush(t){const rec=histRec(t);let list=histList();
@@ -709,9 +713,15 @@ function histPush(t){const rec=histRec(t);let list=histList();
  histSaveList(list);histEditing={id:rec.id,type:t,invType:rec.invType};renderHist();}
 function toggleHist(){const w=$('histWrap');w.style.display=w.style.display==='none'?'':'none';renderHist();}
 function renderHist(){const el=$('histBody');if(!el)return;const q=($('histSearch').value||'').toLowerCase();
- const list=histList().filter(r=>!q||(r.number||'').toLowerCase().includes(q)||(r.cust&&r.cust.name||'').toLowerCase().includes(q)||(r.items||[]).some(it=>(it.desc||'').toLowerCase().includes(q)||(it.sn||'').toLowerCase().includes(q)));
- el.innerHTML=list.length?`<table class="hist-table"><thead><tr><th>Number</th><th>Type</th><th>Date</th><th>Customer</th><th>Net</th><th>Actions</th></tr></thead><tbody>`+list.map(r=>`<tr><td><b>${esc(r.number)}</b></td><td>${r.type==='quotation'?'QUOT':(r.invType==='cash'?'CASH':'INV')}</td><td>${fmtDate(r.date)}</td><td>${esc(r.cust&&r.cust.name||'')}</td><td>${fmt(r.net||0)}</td><td style="white-space:nowrap"><button class="btn btn-blue" onclick="histView('${r.id}')">View</button> <button class="btn btn-teal" onclick="histPrint('${r.id}')">Print</button> <button class="btn btn-purple" onclick="histPDF('${r.id}')">PDF</button> <button class="btn btn-red" onclick="histDel('${r.id}')">Del</button></td></tr>`).join('')+`</tbody></table>`:'<div style="color:#778;font-size:13px">No saved documents yet.</div>';}
-function histView(id){const r=histList().find(x=>x.id===id);if(!r)return;const t=r.type;
+ const list=histList().filter(r=>currentTab==='proforma'?r.type==='proforma'&&proformaInvoiceEnabled():r.type!=='proforma').filter(r=>!q||(r.number||'').toLowerCase().includes(q)||(r.cust&&r.cust.name||'').toLowerCase().includes(q)||(r.items||[]).some(it=>(it.desc||'').toLowerCase().includes(q)||(it.sn||'').toLowerCase().includes(q)));
+ el.innerHTML=list.length?`<table class="hist-table"><thead><tr><th>Number</th><th>Type</th><th>Date</th><th>Customer</th><th>Net</th><th>Actions</th></tr></thead><tbody>`+list.map(r=>`<tr><td><b>${esc(r.number)}</b></td><td>${r.type==='proforma'?'PROFORMA':r.type==='quotation'?'QUOT':(r.invType==='cash'?'CASH':'INV')}</td><td>${fmtDate(r.date)}</td><td>${esc(r.cust&&r.cust.name||'')}</td><td>${fmt(r.net||0)}</td><td style="white-space:nowrap"><button class="btn btn-blue" onclick="histView('${r.id}')">View</button> <button class="btn btn-teal" onclick="histPrint('${r.id}')">Print</button> <button class="btn btn-purple" onclick="histPDF('${r.id}')">PDF</button> <button class="btn btn-red" onclick="histDel('${r.id}')">Del</button></td></tr>`).join('')+`</tbody></table>`:'<div style="color:#778;font-size:13px">No saved documents yet.</div>';}
+function histView(id){const r=histList().find(x=>x.id===id);if(!r)return false;const t=r.type;
+ if(t==='proforma'){
+  if(!proformaInvoiceEnabled()){showStatus('⚠️ Proforma Invoice is disabled.','err');return false;}
+  if(currentTab!==t)setMode(t);
+  WORK.proforma={number:r.number,date:r.date,staff:r.staff||'',poRef:r.poRef||'',cust:r.cust||{},discount:r.discount||0,items:r.items||[],issued:Number(r.number.slice(3))};
+  proformaEditing=r.id;WORK.proforma.editingId=r.id;persistWork(t);loadWorkIntoEditor(t);showStatus('👁️ Loaded '+r.number,'ok');return true;
+ }
  WORK[t]={number:r.number,date:r.date,staff:r.staff||'',poRef:r.poRef||'',cust:r.cust||{},discount:r.discount||0,items:r.items||[],issued:parseInt(r.number,10)||undefined};
  persistWork(t);histEditing={id:r.id,type:t,invType:r.invType};
  viewingLegacyExcl=(t==='invoice'&&r.pricingBasis!=='vat_inclusive'&&r.net!==undefined);
@@ -724,15 +734,15 @@ function histView(id){const r=histList().find(x=>x.id===id);if(!r)return;const t
  }
  if(currentTab!==t)setMode(t);else loadWorkIntoEditor(t);
  showStatus('👁️ Loaded '+t+' '+r.number,'ok');}
-function histPrint(id){histView(id);setTimeout(()=>printDoc(),250);}
-function histPDF(id){histView(id);setTimeout(()=>downloadPDF(),250);}
-function histDel(id){if(!confirm('Delete?'))return;histSaveList(histList().filter(x=>x.id!==id));if(histEditing&&histEditing.id===id)histEditing=null;renderHist();}
+function histPrint(id){if(histView(id)!==false)setTimeout(()=>printDoc(),250);}
+function histPDF(id){if(histView(id)!==false)setTimeout(()=>downloadPDF(),250);}
+function histDel(id){if(id.startsWith('proforma_')&&!proformaInvoiceEnabled())return;if(!confirm('Delete?'))return;if(proformaEditing===id)proformaEditing=null;histSaveList(histList().filter(x=>x.id!==id));if(histEditing&&histEditing.id===id)histEditing=null;renderHist();}
 
-function collectAllData(){const out={app:'ESmart',generatedAt:new Date().toISOString(),data:{}};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf('invApp_')===0&&k!=='invApp_autobackup')out.data[k]=localStorage.getItem(k);}return out;}
+function collectAllData(){const out={app:'ESmart',generatedAt:new Date().toISOString(),data:{}};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf('invApp_')===0&&k!=='invApp_autobackup'&&k!=='invApp_proformaEnabled')out.data[k]=localStorage.getItem(k);}return out;}
 function updateAutoBackup(){try{localStorage.setItem('invApp_autobackup',JSON.stringify(collectAllData()));const el=$('backupInfo');if(el)el.textContent='Last auto-snapshot: '+new Date().toLocaleString();}catch(e){}}
 function exportBackup(){saveBlob(new Blob([JSON.stringify(collectAllData(),null,1)],{type:'application/json'}),'ESmart-Backup-'+todayISO()+'.json');showStatus('⬇️ Backup downloaded','ok');}
-function importBackup(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=ev=>{try{const j=JSON.parse(ev.target.result);if(!j||!j.data)throw 0;if(!confirm('Restore backup? Current device data replaced.'))return;Object.keys(j.data).forEach(k=>{if(k.indexOf('invApp_')===0)localStorage.setItem(k,j.data[k]);});showStatus('✅ Restored — reloading','ok');setTimeout(()=>location.reload(),900);}catch(err){showStatus('⚠️ Invalid backup','err');}};r.readAsText(f);e.target.value='';}
-function restoreAutoSnapshot(){try{const s=localStorage.getItem('invApp_autobackup');if(!s){showStatus('⚠️ No snapshot','err');return;}const j=JSON.parse(s);if(!confirm('Restore snapshot?'))return;Object.keys(j.data).forEach(k=>{if(k.indexOf('invApp_')===0)localStorage.setItem(k,j.data[k]);});showStatus('✅ Restored — reloading','ok');setTimeout(()=>location.reload(),900);}catch(e){showStatus('⚠️ Failed','err');}}
+function importBackup(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=ev=>{try{const j=JSON.parse(ev.target.result);if(!j||!j.data)throw 0;if(!confirm('Restore backup? Current device data replaced.'))return;Object.keys(j.data).forEach(k=>{if(k.indexOf('invApp_')===0&&k!=='invApp_proformaEnabled')localStorage.setItem(k,j.data[k]);});showStatus('✅ Restored — reloading','ok');setTimeout(()=>location.reload(),900);}catch(err){showStatus('⚠️ Invalid backup','err');}};r.readAsText(f);e.target.value='';}
+function restoreAutoSnapshot(){try{const s=localStorage.getItem('invApp_autobackup');if(!s){showStatus('⚠️ No snapshot','err');return;}const j=JSON.parse(s);if(!confirm('Restore snapshot?'))return;Object.keys(j.data).forEach(k=>{if(k.indexOf('invApp_')===0&&k!=='invApp_proformaEnabled')localStorage.setItem(k,j.data[k]);});showStatus('✅ Restored — reloading','ok');setTimeout(()=>location.reload(),900);}catch(e){showStatus('⚠️ Failed','err');}}
 
 function logoActive(){return !!(logoDataUrl&&$('logoOn').checked);}
 function saveLogoState(){try{localStorage.setItem('invApp_logoOn',$('logoOn').checked?'1':'0');}catch(e){}}
@@ -742,7 +752,7 @@ let stampDataUrl=null;
 function handleStamp(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=ev=>{stampDataUrl=ev.target.result;$('stampPreview').innerHTML=`<img src="${stampDataUrl}">`;saveStampState();buildDocument();buildDoDoc();showStatus('✅ Stamp uploaded','ok');};r.readAsDataURL(f);}
 function saveStampState(){try{localStorage.setItem('invApp_stamp',JSON.stringify({img:stampDataUrl,on:$('stampOn').checked}));}catch(e){}}
 function updateStamp(){const st=$('docStamp');if(!st)return;if(stampDataUrl&&$('stampOn').checked){st.src=stampDataUrl;st.style.display='block';}else st.style.display='none';}
-function updatePageSizeRule(){const el=$('pageSizeStyle');if(!el)return;const isA5=!logoActive()&&(currentTab==='invoice'||currentTab==='quotation');el.textContent=isA5?'@page { size: A5 portrait; margin: 0; }':'@page { size: A4; margin: 0; }';}
+function updatePageSizeRule(){const el=$('pageSizeStyle');if(!el)return;const isA5=!logoActive()&&(currentTab==='invoice'||currentTab==='quotation'||currentTab==='proforma');el.textContent=isA5?'@page { size: A5 portrait; margin: 0; }':'@page { size: A4; margin: 0; }';}
 function updateHeaderFooterState(){const t=$('docTopbar'),f=$('footerBlackBar'),fo=$('docFoot');
  if(logoActive()){t.classList.remove('no-logo');f.classList.add('show');fo.classList.remove('no-logo');}
  else{t.classList.add('no-logo');f.classList.remove('show');fo.classList.add('no-logo');}
@@ -790,7 +800,7 @@ function getInvoiceBreakdown(){
 }
 
 function getTotals(){
- if(currentMode==='quotation'||viewingLegacyExcl){
+ if(currentMode==='quotation'||(currentMode!=='proforma'&&viewingLegacyExcl)){
   let gross=0,vatRows=0;
   [...$('itemsBody').rows].forEach(r=>{const q=Math.max(0,parseFloat(r.querySelector('.qty').value)||0),p=Math.max(0,parseFloat(r.querySelector('.price').value)||0);const g=q*p;gross+=g;vatRows+=g*0.05;});
   const rawD=parseFloat($('discount').value)||0;
@@ -821,12 +831,14 @@ function amountToWordsAED(totalFils){
  return dw+' AND '+numberToWords(f)+(f===1?' FIL ONLY':' FILS ONLY');
 }
 function syncModeLabels(){
- const isExcl=(currentMode==='quotation'||viewingLegacyExcl);
+ const isExcl=(currentMode==='quotation'||(currentMode!=='proforma'&&viewingLegacyExcl));
  if($('edPriceHdr'))$('edPriceHdr').textContent=isExcl?'W/O VAT Price':'Unit Price (Incl. VAT)';
  if($('edGrossLbl'))$('edGrossLbl').textContent=isExcl?'Gross Before VAT 5%:':'Total Before Discount (Incl. VAT):';
  if($('edDiscLbl'))$('edDiscLbl').textContent=isExcl?'Discount:':'Discount (Incl. VAT):';
  if($('edVatLbl'))$('edVatLbl').textContent=isExcl?'Total VAT 5%:':'VAT Included 5%:';
  if($('edNetLbl'))$('edNetLbl').textContent=isExcl?'Net / Total Including VAT:':'Net Amount Payable (Incl. VAT):';
+ $('edVatHdr').textContent=currentMode==='proforma'?'Est. VAT 5%':'VAT 5%';
+ if(currentMode==='proforma'){$('edVatLbl').textContent='Estimated VAT Included 5%:';$('edNetLbl').textContent='Estimated Total (Incl. VAT):';}
 }
 function calcTotals(){
  syncModeLabels();
@@ -872,15 +884,24 @@ function buildDocument(){calcTotals();const t=getTotals(),T=getTitles();
  $('docCustName').textContent=$('custName').value||'—';
  const c=$('custTRN').value;$('docCustTRN').style.display=c?'block':'none';$('docCustTRN').textContent=c?'TRN: '+c:'';
  $('docCustMore').textContent=[$('custPhone').value,$('custAddress').value].filter(Boolean).join(' | ');
- $('docInvNoLabel').textContent=(currentMode==='invoice'?'Invoice No :':'Quotation No :');
+ $('docInvNoLabel').textContent=(currentMode==='proforma'?'Proforma No :':currentMode==='invoice'?'Invoice No :':'Quotation No :');
+ const oldNote=$('docProformaNote');if(oldNote)oldNote.remove();
+ if(currentMode==='proforma'){
+  const note=document.createElement('div');note.id='docProformaNote';note.style.cssText='font-weight:700;margin-bottom:4px';note.innerHTML='PROFORMA ONLY — Not a tax invoice or proof of payment. Not valid for input VAT recovery.<br>فاتورة أولية فقط — ليست فاتورة ضريبية أو إثبات دفع.';$('docFoot').prepend(note);
+ }
  $('docInvNo').textContent=$('docNumber').value||'—';
  $('docDateV').textContent=fmtDate($('docDate').value)||'—';
  $('docStaffV').textContent=$('staffName').value||'—';
  const po=$('poRef').value;$('docPORow').style.display=po?'flex':'none';$('docPOV').textContent=po;
- const isExcl=(currentMode==='quotation'||viewingLegacyExcl);
+ const isExcl=(currentMode==='quotation'||(currentMode!=='proforma'&&viewingLegacyExcl));
  if($('docThPrice'))$('docThPrice').innerHTML=isExcl?'سعر الوحدة<span>Price</span>':'سعر الوحدة<span>Unit Price (Incl. VAT)</span>';
  if($('docThTaxable'))$('docThTaxable').innerHTML=isExcl?'المبلغ الإجمالي قبل الضريبة ٥٪<span>Gross Before VAT</span>':'القيمة الخاضعة للضريبة<span>Taxable Value</span>';
  if($('docThAmount'))$('docThAmount').innerHTML=isExcl?'السعر<span>Amount</span>':'صافي المبلغ (شامل)<span>Net Payable (Incl. VAT)</span>';
+ $('docThVat').innerHTML=currentMode==='proforma'?'الضريبة المقدرة<span>Est. VAT 5%</span>':'الضريبة<span>VAT 5%</span>';
+ if(currentMode==='proforma'){
+  $('docThTaxable').innerHTML='القيمة قبل الضريبة<span>Value Excl. VAT</span>';
+  $('docThAmount').innerHTML='الإجمالي المقدر<span>Est. Total (Incl. VAT)</span>';
+ }
  let rows='';
  if(t.lines){
   const domRows=[...$('itemsBody').rows];
@@ -902,7 +923,7 @@ function buildDocument(){calcTotals();const t=getTotals(),T=getTitles();
      '<div class="r q"><span class="en">Total Price after discount</span><span class="v">'+fmt(t.after)+'</span></div>'+
      '<div class="r q"><span class="en">5% VAT</span><span class="v">'+fmt(t.vat)+'</span></div>'+
      '<div class="r q"><span class="en">Total Price Including VAT</span><span class="v">'+fmt(t.net)+'</span></div>';
- } else if(viewingLegacyExcl){
+ } else if(currentMode!=='proforma'&&viewingLegacyExcl){
    $('docSum').innerHTML=
      '<div class="r"><span class="en">Gross Before VAT 5%</span><span class="ar">: المبلغ الإجمالي قبل الضريبة</span><span class="v">'+fmt(t.gross)+'</span></div>'+
      '<div class="r"><span class="en">Discount</span><span class="ar">: خصم</span><span class="v">'+fmt(t.disc)+'</span></div>'+
@@ -914,6 +935,13 @@ function buildDocument(){calcTotals();const t=getTotals(),T=getTitles();
      '<div class="r"><span class="en">Discount (Incl. VAT)</span><span class="ar">: الخصم (شامل)</span><span class="v">'+fmt(t.disc)+'</span></div>'+
      '<div class="r"><span class="en">VAT Included 5%</span><span class="ar">: الضريبة المشمولة ٥٪</span><span class="v">'+fmt(t.vat)+'</span></div>'+
      '<div class="r"><span class="en">Net Amount Payable (Incl. VAT)</span><span class="ar">: الصافي المستحق</span><span class="v">'+fmt(t.net)+'</span></div>';
+ }
+ if(currentMode==='proforma'){
+  const labels=$('docSum').querySelectorAll('.r');
+  labels[2].querySelector('.en').textContent='Estimated VAT 5%';
+  labels[2].querySelector('.ar').textContent='الضريبة المقدرة';
+  labels[3].querySelector('.en').textContent='Estimated Total (Incl. VAT)';
+  labels[3].querySelector('.ar').textContent='الإجمالي المقدر';
  }
  /* Amount in Words reads back the LAST (final) row value actually rendered in docSum in integer fils.
     Same displayed number => same words. Commas stripped, COMPLETE dirhams & fils converted. */
@@ -987,6 +1015,7 @@ function srcSnapshot(type){
 }
 function convertTo(target,forceSrc){
  const srcType=forceSrc||currentTab;
+ if(srcType==='proforma'||target==='proforma'){showStatus('Create a separate Tax Invoice when required.','inf');return;}
  const s=srcSnapshot(srcType);
  if(!s){showStatus('⚠️ No source document loaded','err');return;}
  if(target==='do'){
@@ -1127,44 +1156,49 @@ function trDel(id){if(!confirm('Delete?'))return;trSaveList(trList().filter(x=>x
 function shareTrading(){buildTradingDoc();const txt=$('trNumber').value+' — '+$('trName').value+' — '+trCur()+' '+fmt(trTotal());
  if(navigator.share){navigator.share({title:'Trading',text:txt}).catch(()=>{});}else showStatus('📋 Use PDF share for file','inf');}
 
-function getTitles(){if(currentMode==='quotation')return{ar:'عرض سعر',en:'QUOTATION',file:'quotation'};
+function getTitles(){if(currentMode==='proforma')return{ar:'فاتورة أولية',en:'PROFORMA INVOICE',file:'proforma_invoice'};if(currentMode==='quotation')return{ar:'عرض سعر',en:'QUOTATION',file:'quotation'};
  if(invoiceType==='cash')return{ar:'فاتورة نقدية',en:'CASH INVOICE',file:'cash_invoice'};
  return{ar:'فاتورة ضريبية',en:'TAX INVOICE',file:'tax_invoice'};}
-function setMode(m){const prev=currentTab;
+function setMode(m){if(m==='proforma'&&!proformaInvoiceEnabled()){showStatus('⚠️ Proforma Invoice is disabled.','err');return;}const prev=currentTab;
+ if(prev==='proforma'&&proformaInvoiceEnabled()&&WORK.proforma)saveWorkInvQuot(prev);
  if(prev==='invoice'||prev==='quotation'){if(WORK[prev]&&!(prev==='invoice'&&viewingHistoricalCash))saveWorkInvQuot(prev);}
  if(prev==='trading')saveWorkTrading();
  if(prev==='do')saveWorkDo();
  currentTab=m;if(m!=='trading'&&m!=='do')currentMode=m;
- ['invoice','quotation','trading'].forEach(k=>{const b=$('btn'+k.charAt(0).toUpperCase()+k.slice(1));if(b)b.classList.toggle('active',k===m);});
+ ['invoice','quotation','trading','proforma'].forEach(k=>{const b=$('btn'+k.charAt(0).toUpperCase()+k.slice(1));if(b)b.classList.toggle('active',k===m);});
  $('btnDo').classList.toggle('active',m==='do');
- $('docNumLabel').textContent=m==='quotation'?'Quotation Number (auto / manual)':'Invoice Number (auto / manual)';
+ $('docNumLabel').textContent=m==='proforma'?'Proforma Number (PI-xxxxx)':m==='quotation'?'Quotation Number (auto / manual)':'Invoice Number (auto / manual)';
+ $('cvToDo').style.display=m==='proforma'?'none':'';
+ $('histTitle').textContent=m==='proforma'?'🗂️ Proforma Invoice History':'🗂️ Invoice / Quotation History';
+ if(m==='proforma'||prev==='proforma')renderHist();
  $('invTypeWrap').style.display=(m==='invoice')?'':'none';
  $('cvToQuot').style.display=(m==='invoice')?'':'none';
  $('cvToInv').style.display=(m==='quotation')?'':'none';
- $('invQuotEditor').style.display=(m==='invoice'||m==='quotation')?'':'none';
+ $('invQuotEditor').style.display=(m==='invoice'||m==='quotation'||m==='proforma')?'':'none';
  $('tradingEditor').style.display=(m==='trading')?'':'none';
  $('doEditor').style.display=(m==='do')?'':'none';
  $('tradingDoc').style.display=(m==='trading')?'block':'none';
  $('doDoc').style.display=(m==='do')?'flex':'none';
- if(m==='invoice'||m==='quotation'){if(!WORK[m]){WORK[m]=freshWork(m);persistWork(m);}loadWorkIntoEditor(m);}
+ if(m==='invoice'||m==='quotation'||m==='proforma'){if(!WORK[m]){WORK[m]=freshWork(m);persistWork(m);}loadWorkIntoEditor(m);}
  if(m==='trading'){if(!WORK.trading){WORK.trading=storedWork('trading');}if(WORK.trading)loadTradingWork(WORK.trading);else buildTradingDoc();}
  if(m==='do'){if(!WORK.do){WORK.do=storedWork('do');}if(WORK.do)loadDoIntoEditor();else buildDoDoc();}
  updatePageSizeRule();scheduleWorkSave();}
+function proformaInvoiceEnabled(){try{return localStorage.getItem('invApp_proformaEnabled')==='1';}catch(e){return false;}}
 function cashInvoiceEnabled(){try{return localStorage.getItem('invApp_cashEnabled')==='1';}catch(e){return false;}}
 function applyCashInvSetting(){const on=cashInvoiceEnabled(),b=$('btnCash');if(b)b.style.display=on?'':'none';if(on){viewingHistoricalCash=false;}else if(invoiceType==='cash'){if(histEditing&&histEditing.type==='invoice'&&histEditing.invType==='cash'){viewingHistoricalCash=true;}else{setInvType('tax');if(currentMode==='invoice')buildDocument();}}}
 function setInvType(t){if(t==='cash'&&!cashInvoiceEnabled())t='tax';if(t==='tax'&&viewingHistoricalCash){viewingHistoricalCash=false;histEditing=null;}invoiceType=t;$('btnTax').classList.toggle('active',t==='tax');$('btnCash').classList.toggle('active',t==='cash');scheduleWorkSave();}
 
 function invoiceText(){const T=getTitles(),t=getTotals(),L=[];L.push($('compName').value);L.push(T.en+' — '+$('docNumber').value);L.push('Customer: '+$('custName').value);
  [...$('itemsBody').rows].forEach((r,i)=>{const sn=(r.querySelector('.sn')?r.querySelector('.sn').value.trim():'');L.push((i+1)+'. '+r.querySelector('.desc').value+(sn?' | S/N: '+sn:'')+' | Qty '+r.querySelector('.qty').value+' | Total '+r.querySelector('.total-cell').textContent);});
- L.push('NET: '+fmt(t.net)+' AED');return L.join('\n');}
+ L.push((currentMode==='proforma'?'ESTIMATED TOTAL: ':'NET: ')+fmt(t.net)+' AED');if(currentMode==='proforma')L.push('Proforma only — not a tax invoice or proof of payment.');return L.join('\n');}
 function tradingText(){return $('trNumber').value+' — '+$('trName').value+' — '+trCur()+' '+fmt(trTotal());}
 function doText(){return $('doNumber').value+' — '+$('doCust').value+' — Total Qty '+$('doTotalQty').textContent;}
-function copyDoc(){const txt=currentTab==='trading'?tradingText():(currentTab==='do'?doText():invoiceText());
+function copyDoc(){if(currentTab==='proforma'&&!validateProforma())return;const txt=currentTab==='trading'?tradingText():(currentTab==='do'?doText():invoiceText());
  const done=()=>showStatus('📋 Copied','ok');
  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done).catch(()=>fbCopy(txt,done));else fbCopy(txt,done);}
 function fbCopy(t,d){const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');d();}catch(e){}ta.remove();}
 
-function printDoc(){if(!appUnlocked)return;
+function printDoc(){if(!appUnlocked)return;if(currentTab==='proforma'&&!validateProforma())return;
  updatePageSizeRule();
  if(currentTab==='trading'){printTrading();return;}
  if(currentTab==='do'){buildDoDoc();document.body.classList.add('print-do');const t=document.title;document.title=' ';setTimeout(()=>{window.print();document.title=t;},60);return;}
@@ -1178,7 +1212,7 @@ function strBytes(s){const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++
 function saveBlob(b,f){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=f;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);}
 function professionalName(){if(currentTab==='do')return 'DeliveryNote-'+($('doNumber').value||'DO')+'.pdf';
  if(currentTab==='trading')return 'Trading-'+($('trNumber').value||'TRD')+'.pdf';
- return (currentMode==='quotation'?'Quotation':'Invoice')+'-'+($('docNumber').value||'doc')+'.pdf';}
+ return (currentMode==='proforma'?'ProformaInvoice':currentMode==='quotation'?'Quotation':'Invoice')+'-'+($('docNumber').value||'doc')+'.pdf';}
 
 function renderPaginatedInvoicePages(){
   const container = $('invoicePagesContainer');
@@ -1256,7 +1290,7 @@ function renderPaginatedInvoicePages(){
   contHBox.appendChild(topbarTpl.cloneNode(true));
   const contMetaSample = document.createElement('div');
   contMetaSample.className = 'inv-cont-meta';
-  contMetaSample.innerHTML = '<div><span>Invoice No: </span>Sample</div><div><span>Date: </span>01/01/2026</div>';
+  contMetaSample.innerHTML = currentMode==='proforma'?'<div><span>PROFORMA No: </span>'+esc($('docNumber').value)+' | <span>Customer: </span>'+esc($('custName').value)+'</div><div><span>Date: </span>'+esc(fmtDate($('docDate').value))+' | <span>Page: </span>99 of 99</div>':'<div><span>Invoice No: </span>Sample</div><div><span>Date: </span>01/01/2026</div>';
   contHBox.appendChild(contMetaSample);
   mWrap.appendChild(contHBox);
   const hContHeight = contHBox.offsetHeight;
@@ -1371,7 +1405,7 @@ function renderPaginatedInvoicePages(){
       pageEl.appendChild(topbarTpl.cloneNode(true));
       const contMeta = document.createElement('div');
       contMeta.className = 'inv-cont-meta';
-      contMeta.innerHTML = '<div><span>' + (isQuot ? 'Quotation' : 'Invoice') + ' No: </span>' + esc($('docNumber').value || '') +
+      contMeta.innerHTML = '<div><span>' + (currentMode==='proforma'?'PROFORMA':isQuot ? 'Quotation' : 'Invoice') + ' No: </span>' + esc($('docNumber').value || '') +
         ' | <span>Customer: </span>' + esc($('custName').value || '') + '</div><div><span>Date: </span>' + esc(fmtDate($('docDate').value) || '') +
         ' | <span>Page: </span>' + (pIdx + 1) + ' of ' + totalPages + '</div>';
       pageEl.appendChild(contMeta);
@@ -1557,7 +1591,7 @@ function assembleImagePDF(pages){
   return out;
 }
 
-async function makeInvoicePDF(){ buildDocument(); const pages=await renderNodeToPdfPages($('invoiceDoc')); return {blob:new Blob([assembleImagePDF(pages)],{type:'application/pdf'}),filename:professionalName()}; }
+async function makeInvoicePDF(){ if(currentTab==='proforma'&&!validateProforma())throw new Error('Invalid or disabled Proforma Invoice'); buildDocument(); const pages=await renderNodeToPdfPages($('invoiceDoc')); return {blob:new Blob([assembleImagePDF(pages)],{type:'application/pdf'}),filename:professionalName()}; }
 async function makeTradingPDF(){ const e=validateTrading(); if(e.length)throw new Error(e[0]); buildTradingDoc(); const pages=await renderNodeToPdfPages($('tradingDoc')); return {blob:new Blob([assembleImagePDF(pages)],{type:'application/pdf'}),filename:professionalName()}; }
 async function makeDOPDF(){ buildDoDoc(); const pages=await renderNodeToPdfPages($('doDoc')); return {blob:new Blob([assembleImagePDF(pages)],{type:'application/pdf'}),filename:professionalName()}; }
 
@@ -1577,7 +1611,30 @@ async function sharePDF(kind){if(!appUnlocked)return;
   else{showStatus('📧 PDF saved — opening email…','inf');setTimeout(()=>{location.href='mailto:?subject='+encodeURIComponent(r.filename.replace(/\.pdf$/,''))+'&body='+encodeURIComponent('Please find attached '+r.filename+'.');},900);}
  }catch(err){console.error(err);showStatus('⚠️ Share failed: '+err.message,'err');}}
 
+function validateProforma(){
+ if(!proformaInvoiceEnabled()){showStatus('⚠️ Proforma Invoice is disabled.','err');return false;}
+ const n=$('docNumber').value.trim();
+ if(!/^PI-[1-9]\d{0,11}$/.test(n)||!$('docDate').value||!$('custName').value.trim()||!$('compName').value.trim()){showStatus('⚠️ Enter PI-number, date, company and customer.','err');return false;}
+ const rows=[...$('itemsBody').rows];
+ if(!rows.length||rows.some(r=>!r.querySelector('.desc').value.trim()||!Number.isFinite(Number(r.querySelector('.qty').value))||Number(r.querySelector('.qty').value)<=0||r.querySelector('.price').value===''||!Number.isFinite(Number(r.querySelector('.price').value))||Number(r.querySelector('.price').value)<0)) {showStatus('⚠️ Enter valid item description, quantity and price.','err');return false;}
+ if(getTotals().discWarn){showStatus(getTotals().discWarn,'err');return false;}
+ return true;
+}
+function saveProforma(){
+ if(!validateProforma())return;
+ const rec=histRec('proforma'),num=Number(rec.number.trim().slice(3));rec.number=rec.number.trim();rec.id='proforma_'+rec.number;
+ const list=histList();
+ if(list.some(r=>r.id===rec.id&&r.id!==proformaEditing)){showStatus('⚠️ Proforma number already saved.','err');return;}
+ if(num!==WORK.proforma.issued&&usedGet('proforma').includes(num)){showStatus('⚠️ Proforma number already used.','err');return;}
+ try{
+  issueNum('proforma',num);WORK.proforma.issued=num;$('docNumber').value=rec.number;
+  saveWorkInvQuot('proforma');
+  const updated=list.filter(r=>r.id!==rec.id&&r.id!==proformaEditing);updated.unshift(rec);
+  localStorage.setItem('invApp_history',JSON.stringify(updated));proformaEditing=rec.id;WORK.proforma.editingId=rec.id;persistWork('proforma');renderHist();updateAutoBackup();showStatus('✅ Saved '+rec.number,'ok');
+ }catch(e){showStatus('⚠️ Proforma save failed','err');}
+}
 function saveLocal(){if(!appUnlocked)return;const t=currentMode;
+ if(t==='proforma'){saveProforma();return;}
  if(t==='invoice'&&!cashInvoiceEnabled()&&(invoiceType==='cash'||viewingHistoricalCash)){showStatus('⚠️ Cash Invoice is disabled.','err');return;}
  const nr=($('docNumber').value||'').trim();const num=parseInt(nr,10);
  if(!nr||isNaN(num)){showStatus('⚠️ Enter valid number','err');return;}
@@ -1594,13 +1651,15 @@ function saveLocal(){if(!appUnlocked)return;const t=currentMode;
  try{localStorage.setItem('invApp_v15',JSON.stringify(data));saveWorkInvQuot(t);histPush(t);updateAutoBackup();showStatus('✅ Saved #'+num,'ok');}
  catch(e){showStatus('⚠️ Save failed','err');}}
 function standaloneHTML(){buildDocument();updatePageSizeRule();return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>${$('mainStyle').textContent}\n${$('pageSizeStyle')?$('pageSizeStyle').textContent:''}\n#invoiceDoc{display:block !important;}#invoiceDocMaster{display:none !important;}#invoicePagesContainer{display:block !important;}</style></head><body>${$('invoiceDoc').outerHTML}</body></html>`;}
-function downloadHTML(){saveBlob(new Blob([standaloneHTML()],{type:'text/html'}),professionalName().replace('.pdf','.html'));showStatus('⬇️ HTML downloaded','ok');}
+function downloadHTML(){if(currentTab==='proforma'&&!validateProforma())return;saveBlob(new Blob([standaloneHTML()],{type:'text/html'}),professionalName().replace('.pdf','.html'));showStatus('⬇️ HTML downloaded','ok');}
 
 document.addEventListener('DOMContentLoaded',()=>{$('trDevices').addEventListener('input',()=>buildTradingDoc());});
 
 window.addEventListener('DOMContentLoaded',()=>{
  let bootMode='invoice';
  try{if(localStorage.getItem('invApp_cashEnabled')===null)localStorage.setItem('invApp_cashEnabled','0');}catch(e){}
+ try{if(localStorage.getItem('invApp_proformaEnabled')===null)localStorage.setItem('invApp_proformaEnabled','0');}catch(e){}
+ $('btnProforma').style.display=proformaInvoiceEnabled()?'':'none';
  applyCashInvSetting();
  try{const s=localStorage.getItem('invApp_v15')||localStorage.getItem('invApp_v14')||localStorage.getItem('invApp_v13');
   if(s){const d=JSON.parse(s);
@@ -1621,6 +1680,8 @@ window.addEventListener('DOMContentLoaded',()=>{
  if(!WORK.invoice){WORK.invoice=captureInvQuot();if(!$('docDate').value)$('docDate').value=todayISO();WORK.invoice.date=$('docDate').value;
   const n0=parseInt(WORK.invoice.number,10);WORK.invoice.issued=isNaN(n0)?nextNum('invoice'):n0;if(isNaN(n0))$('docNumber').value=String(WORK.invoice.issued);issueNum('invoice',WORK.invoice.issued);persistWork('invoice');}
  WORK.quotation=storedWork('quotation')||freshWork('quotation');persistWork('quotation');
+ WORK.proforma=storedWork('proforma');
+ if(WORK.proforma&&histList().some(r=>r.id===WORK.proforma.editingId&&r.type==='proforma'))proformaEditing=WORK.proforma.editingId;
  WORK.trading=storedWork('trading');
  WORK.do=storedWork('do');
  if($('itemsBody').rows.length===0)addRow();
